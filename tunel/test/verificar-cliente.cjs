@@ -248,6 +248,16 @@ assert.equal(contexto.causaDeSinSesion(errorSinSesion(503)), "servidor");
 assert.equal(contexto.causaDeSinSesion(new TypeError("Failed to fetch")), "red");
 assert.equal(contexto.causaDeSinSesion(undefined), "red", "sin error también es red");
 
+// El jitter desfasa a las PCs que caen juntas. Veinte pestañas reintentando en
+// el mismo segundo le pegan al relay con una ráfaga que no hace falta.
+assert.equal(contexto.conJitter(30000, () => 0), 24000, "el piso es -20%");
+assert.equal(contexto.conJitter(30000, () => 1), 36000, "el techo es +20%");
+assert.equal(contexto.conJitter(30000, () => 0.5), 30000, "el centro queda igual");
+for (let i = 0; i < 50; i++) {
+  const espera = contexto.conJitter(30000);
+  assert.ok(espera >= 24000 && espera <= 36000, "fuera de rango: " + espera);
+}
+
 console.log(JSON.stringify({
   elegidos: suma.lista.map((f) => f.nombre),
   conHora: contexto.nombreArchivo(conHora),

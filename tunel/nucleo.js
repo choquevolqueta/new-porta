@@ -180,6 +180,12 @@ function decidirSinSesion(error, intentos) {
     return { accion: "reintentar", esperaMs: 2000, texto: "Sin conexión, reintentando" };
 }
 
+// Un poco de azar para que las PCs que caen juntas no reintenten al mismo
+// segundo: ±20% alcanza para desfasarlas sin cambiar el orden de magnitud.
+function conJitter(esperaMs, aleatorio = Math.random) {
+    return Math.round(esperaMs * (0.8 + aleatorio() * 0.4));
+}
+
 var dormida = false;
 // Lo que dice el chip con la pantalla en modo aviso. Cambia según el motivo: no
 // es lo mismo una sesión que venció que un relay que se quedó sin cupo.
@@ -241,7 +247,7 @@ function atenderSinSesion(error, alReintentar, pintarTexto) {
 
     if (decision.accion !== "dormir") {
         cancelarReintento();
-        temporizadorSinSesion = setTimeout(alReintentar, decision.esperaMs);
+        temporizadorSinSesion = setTimeout(alReintentar, conJitter(decision.esperaMs));
     }
 }
 
