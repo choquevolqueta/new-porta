@@ -34,7 +34,7 @@ function pintarEscenario() {
     el("bloque-espera").hidden = dormida || hayFoto || !emisorConectado;
     el("bloque-libre").hidden = dormida || hayFoto || emisorConectado;
 
-    el("estado-texto").textContent = dormida ? "Sesión terminada" : (
+    el("estado-texto").textContent = dormida ? textoDormida : (
         textoDeEstado ?? (
             hayFoto ? "Foto recibida" : emisorConectado ? "Celular conectado" : "Esperando conexión"
         )
@@ -177,12 +177,13 @@ async function arrancarComoPc() {
 
     try {
         codigoActual = await crearSesion();
-    } catch {
-        pintarEstado(false, "Sin conexión, reintentando");
-        setTimeout(arrancarComoPc, 2000);
+    } catch (error) {
+        atenderSinSesion(error, arrancarComoPc, (texto) => pintarEstado(false, texto));
         return;
     }
 
+    intentosSinSesion = 0;
+    causaSinSesion = null;
     guardarSesion(almacen, codigoActual, Date.now(), "fotos");
     mostrarCodigoPc();
     conectarComoPc(codigoActual);

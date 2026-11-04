@@ -216,6 +216,38 @@ assert.ok(ultimoSocket, "conectarComoPc crea un WebSocket");
 ultimoSocket.onopen();
 assert.equal(contexto.intentosReconexion, 0, "una conexión exitosa reinicia los intentos");
 
+// Qué decir cuando el servidor no quiere dar sesión. La PC que se queda sin
+// cupo no puede reintentar cada dos segundos para siempre: parece que el local
+// se quedó sin internet justo cuando más se necesita.
+const errorSinSesion = (estado) => Object.assign(new Error("sin-sesion"), { estado });
+
+const cuota = contexto.decidirSinSesion(errorSinSesion(429), 0);
+assert.equal(cuota.accion, "pausa");
+assert.equal(cuota.esperaMs, 30000, "el primer reintento espera medio minuto");
+assert.equal(cuota.texto, "Túnel en pausa");
+
+assert.equal(contexto.decidirSinSesion(errorSinSesion(429), 1).esperaMs, 60000);
+assert.equal(contexto.decidirSinSesion(errorSinSesion(429), 2).esperaMs, 120000);
+assert.equal(contexto.decidirSinSesion(errorSinSesion(429), 3).esperaMs, 120000, "no pasa de dos minutos");
+assert.equal(contexto.decidirSinSesion(errorSinSesion(429), 4).accion, "dormir", "tras cuatro vueltas espera al botón");
+
+const caido = contexto.decidirSinSesion(errorSinSesion(503), 0);
+assert.equal(caido.accion, "reintentar");
+assert.equal(caido.esperaMs, 5000, "un 5xx se reintenta rápido");
+
+const sinRed = contexto.decidirSinSesion(new TypeError("Failed to fetch"), 0);
+assert.equal(sinRed.accion, "reintentar");
+assert.equal(sinRed.esperaMs, 2000, "sin red se mantiene el ritmo de siempre");
+assert.equal(sinRed.texto, "Sin conexión, reintentando");
+
+// La causa manda: los intentos de una caída de red no pueden gastar el
+// presupuesto de la cuota. Si no, un 429 que llega después de cuatro cortes de
+// red duerme la pantalla sin haber mostrado nunca el aviso de pausa.
+assert.equal(contexto.causaDeSinSesion(errorSinSesion(429)), "pausa");
+assert.equal(contexto.causaDeSinSesion(errorSinSesion(503)), "servidor");
+assert.equal(contexto.causaDeSinSesion(new TypeError("Failed to fetch")), "red");
+assert.equal(contexto.causaDeSinSesion(undefined), "red", "sin error también es red");
+
 console.log(JSON.stringify({
   elegidos: suma.lista.map((f) => f.nombre),
   conHora: contexto.nombreArchivo(conHora),

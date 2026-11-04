@@ -146,12 +146,15 @@ async function arrancarMostrador() {
 
     try {
         codigoActual = await crearSesion("documentos");
-    } catch {
-        el("estado-texto").textContent = "Sin conexión, reintentando";
-        setTimeout(arrancarMostrador, 2000);
+    } catch (error) {
+        atenderSinSesion(error, arrancarMostrador, (texto) => {
+            el("estado-texto").textContent = texto;
+        });
         return;
     }
 
+    intentosSinSesion = 0;
+    causaSinSesion = null;
     guardarSesion(almacen, codigoActual, Date.now(), "documentos");
     mostrarCodigoDocs();
     conectarMostrador();

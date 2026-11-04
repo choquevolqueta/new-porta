@@ -64,7 +64,19 @@ async function crearSesion(modo) {
     }
 
     const respuesta = await fetch(API_BASE + "/session", pedido);
-    if (!respuesta.ok) throw new Error("sin-sesion");
+    if (!respuesta.ok) {
+        // El código viaja con el error para que el que atiende sepa si es falta
+        // de cupo (429), un servidor caído (5xx) o la red. El motivo es el
+        // `error` del JSON propio; cuando corta Cloudflare el cuerpo es HTML.
+        const error = new Error("sin-sesion");
+        error.estado = respuesta.status;
+        error.motivo = null;
+        try {
+            const datos = JSON.parse(await respuesta.text());
+            if (datos && datos.error) error.motivo = datos.error;
+        } catch {}
+        throw error;
+    }
     return (await respuesta.json()).codigo;
 }
 
@@ -136,7 +148,47 @@ function decidirCierre(codigo, intentos, maxIntentos) {
     return intentos < maxIntentos ? "reintentar" : "dormir";
 }
 
+// La causa del fallo. Existe para no mezclar presupuestos: los reintentos que
+// gastó una caída de red no pueden dejar sin intentos a la cuota, ni al revés.
+function causaDeSinSesion(error) {
+    if (error && error.estado === 429) return "pausa";
+    if (error && error.estado >= 500) return "servidor";
+    return "red";
+}
+
+// Qué hacer cuando el servidor no quiere dar una sesión. Puro: recibe el error
+// y cuántos intentos van, y el que llama espera y pinta.
+//
+// El reintento por falta de cupo es lento a propósito. Insistir cada dos
+// segundos no consigue una sesión, y en la pantalla se lee como si el local se
+// hubiera quedado sin internet justo cuando más se está usando el túnel.
+function decidirSinSesion(error, intentos) {
+    const causa = causaDeSinSesion(error);
+    if (causa === "pausa") {
+        // Cuatro vueltas de espera y después se queda quieto hasta que alguien
+        // toque "Reintentar": no tiene sentido insistirle a una cuota agotada.
+        if (intentos >= 4) return { accion: "dormir", esperaMs: 0, texto: "Túnel en pausa" };
+        return {
+            accion: "pausa",
+            esperaMs: Math.min(30000 * Math.pow(2, intentos), 120000),
+            texto: "Túnel en pausa",
+        };
+    }
+    if (causa === "servidor") {
+        return { accion: "reintentar", esperaMs: 5000, texto: "Servidor ocupado, reintentando" };
+    }
+    return { accion: "reintentar", esperaMs: 2000, texto: "Sin conexión, reintentando" };
+}
+
 var dormida = false;
+// Lo que dice el chip con la pantalla en modo aviso. Cambia según el motivo: no
+// es lo mismo una sesión que venció que un relay que se quedó sin cupo.
+var textoDormida = "Sesión terminada";
+// El aviso por falta de sesión: cuántas veces se intentó y el reintento en cola.
+var intentosSinSesion = 0;
+var causaSinSesion = null;
+var temporizadorSinSesion = null;
+var NOTA_PAUSA = "El servicio alcanzó su límite de uso por hoy. Avisá al encargado; el botón vuelve a intentar.";
 
 function mostrarDormida() {
     dormida = true;
@@ -145,10 +197,58 @@ function mostrarDormida() {
     if (qrVivo) qrVivo.hidden = true;
     if (bloque) bloque.hidden = false;
     el("estado").classList.remove("esta-conectado");
+    el("estado-texto").textContent = textoDormida;
+}
+
+// El mismo bloque sirve para la sesión vencida y para el relay sin cupo: lo
+// único que cambia es el texto y el botón.
+function mostrarAviso(titulo, nota, boton) {
+    textoDormida = titulo;
+    const elTitulo = el("dormida-titulo");
+    const elNota = el("dormida-nota");
+    const elBoton = el("btn-reactivar");
+    if (elTitulo) elTitulo.textContent = titulo;
+    if (elNota) elNota.textContent = nota;
+    if (elBoton) elBoton.textContent = boton;
+    mostrarDormida();
+}
+
+function cancelarReintento() {
+    if (temporizadorSinSesion === null) return;
+    clearTimeout(temporizadorSinSesion);
+    temporizadorSinSesion = null;
+}
+
+// Un solo lugar para las dos pantallas. `alReintentar` vuelve a arrancar y
+// `pintarTexto` escribe el aviso corto del chip, que cada pantalla pinta a su
+// manera. Si el reintento no va a ocurrir, queda el botón como única salida.
+function atenderSinSesion(error, alReintentar, pintarTexto) {
+    const causa = causaDeSinSesion(error);
+    if (causa !== causaSinSesion) {
+        // Cambió el motivo: el presupuesto de intentos arranca de cero otra vez.
+        causaSinSesion = causa;
+        intentosSinSesion = 0;
+    }
+
+    const decision = decidirSinSesion(error, intentosSinSesion);
+    intentosSinSesion += 1;
+
+    if (decision.accion === "reintentar") {
+        pintarTexto(decision.texto);
+    } else {
+        mostrarAviso(decision.texto, NOTA_PAUSA, "Reintentar");
+    }
+
+    if (decision.accion !== "dormir") {
+        cancelarReintento();
+        temporizadorSinSesion = setTimeout(alReintentar, decision.esperaMs);
+    }
 }
 
 function mostrarQrVivo() {
     dormida = false;
+    textoDormida = "Sesión terminada";
+    cancelarReintento();
     const qrVivo = el("qr-vivo");
     const bloque = el("bloque-dormida");
     if (qrVivo) qrVivo.hidden = false;
