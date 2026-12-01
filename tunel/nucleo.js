@@ -7,10 +7,45 @@
 
 const ES_LOCAL = location.hostname === "localhost" || location.hostname === "127.0.0.1";
 
+// Orígenes que pueden usarse como API. El `?api=` es solo para la aceptación
+// en el subdominio temporal; no se acepta cualquier URL.
+var API_PERMITIDAS = [
+    "https://tunel.choquevolqueta.com",
+    "https://tunel-prueba.choquevolqueta.com",
+    "http://127.0.0.1:8788",
+    "http://localhost:8788",
+];
+
+function apiPermitida(valor) {
+    try {
+        return API_PERMITIDAS.includes(new URL(valor).origin);
+    } catch {
+        return false;
+    }
+}
+
+function apiDePagina() {
+    try {
+        const pedido = new URLSearchParams(location.search).get("api");
+        return pedido && apiPermitida(pedido) ? new URL(pedido).origin : null;
+    } catch {
+        return null;
+    }
+}
+
 // Todo lo de abajo es `var` a propósito: queda a la vista desde la consola,
 // que es como se prueba el módulo a mano.
-var API_BASE = ES_LOCAL ? "http://127.0.0.1:8787" : "https://tunel.choquevolqueta.com";
+var API_BASE = apiDePagina() ?? (ES_LOCAL ? "http://127.0.0.1:8788" : "https://tunel.choquevolqueta.com");
 var PAGINA = location.origin + location.pathname;
+
+function urlEmisor(codigo, modo) {
+    const url = new URL(PAGINA);
+    url.searchParams.set("s", codigo);
+    if (modo === "documentos") url.searchParams.set("m", "documentos");
+    const api = apiDePagina();
+    if (api) url.searchParams.set("api", api);
+    return url.toString();
+}
 
 // El modo lo decide la URL: `?m=documentos` es la pantalla de documentos; sin
 // nada, la de fotos (que es la que ya funcionaba).
@@ -148,6 +183,15 @@ function decidirCierre(codigo, intentos, maxIntentos) {
     return intentos < maxIntentos ? "reintentar" : "dormir";
 }
 
+// El cierre del emisor de fotos. Un 4002 es sesión vencida; un 4004 es que
+// otra pestaña tomó el relevo; un 4001 es que hay otro celular conectado.
+function decidirCierreEmisor(codigo) {
+    if (codigo === 4001) return "ocupado";
+    if (codigo === 4002) return "terminada";
+    if (codigo === 4004) return "reemplazado";
+    return "reintentar";
+}
+
 // La causa del fallo. Existe para no mezclar presupuestos: los reintentos que
 // gastó una caída de red no pueden dejar sin intentos a la cuota, ni al revés.
 function causaDeSinSesion(error) {
@@ -281,6 +325,123 @@ function abrirSocket(codigo, rol, alMensaje, alBinario) {
         alMensaje(mensaje);
     };
     return ws;
+}
+
+/* -------------------------------------------------- control y datos */
+
+var CLAVE_CID = "tunel.cid";
+
+// Un identificador estable por pestaña. Es lo que permite reconectar y
+// reemplazar el socket viejo sin que un segundo celular pise al primero.
+function cidDeSesion() {
+    try {
+        const guardado = sessionStorage.getItem(CLAVE_CID);
+        if (guardado) return guardado;
+        const nuevo = crypto.randomUUID
+            ? crypto.randomUUID()
+            : String(Date.now()) + Math.random().toString(16).slice(2);
+        sessionStorage.setItem(CLAVE_CID, nuevo);
+        return nuevo;
+    } catch {
+        return "cid-" + Math.random().toString(16).slice(2);
+    }
+}
+
+function urlControl(codigo, rol, cid) {
+    return API_BASE.replace(/^http/, "ws") + "/ws/" + codigo + "?rol=" + rol + "&cid=" + encodeURIComponent(cid);
+}
+
+function conIntervaloDeLatido(cb, ms = 60000) {
+    const reloj = setInterval(cb, ms);
+    return () => clearInterval(reloj);
+}
+
+// Sube un Blob por HTTP. `desde` permite reanudar; el servidor exige que
+// coincida con los bytes que ya tiene. Devuelve un error corto para la UI.
+function subirArchivo({ codigo, token, id, nombre, tipo, bytes, desde = 0, archivo, onProgreso }) {
+    return new Promise((resolver) => {
+        const xhr = new XMLHttpRequest();
+        let terminado = false;
+        const terminar = (resultado) => {
+            if (terminado) return;
+            terminado = true;
+            resolver(resultado);
+        };
+
+        xhr.open("POST", API_BASE + "/subir/" + codigo);
+        xhr.setRequestHeader("X-Token", token);
+        xhr.setRequestHeader("X-Id", id);
+        xhr.setRequestHeader("X-Nombre", encodeURIComponent(nombre));
+        xhr.setRequestHeader("X-Tipo", tipo);
+        xhr.setRequestHeader("X-Bytes", String(bytes));
+        xhr.setRequestHeader("X-Desde", String(desde));
+
+        if (xhr.upload && onProgreso) {
+            xhr.upload.onprogress = (evento) => {
+                if (evento.lengthComputable) onProgreso(desde + evento.loaded, bytes);
+            };
+        }
+
+        xhr.onload = () => {
+            if (xhr.status >= 200 && xhr.status < 300) {
+                terminar({ ok: true, status: xhr.status });
+                return;
+            }
+            const error =
+                xhr.status === 409 ? "sin-pc" :
+                xhr.status === 413 ? "grande" :
+                xhr.status === 415 ? "tipo" :
+                xhr.status === 416 ? "rango" :
+                xhr.status === 429 ? "limite" :
+                xhr.status === 404 ? "sin-sesion" : "otro";
+            terminar({ ok: false, status: xhr.status, error });
+        };
+        xhr.onerror = () => terminar({ ok: false, error: "red" });
+        xhr.onabort = () => terminar({ ok: false, error: "red" });
+        xhr.ontimeout = () => terminar({ ok: false, error: "red" });
+
+        xhr.send(archivo.slice(desde));
+    });
+}
+
+// Baja un archivo por HTTP y lo arma como Blob. Para 50 MiB entra en memoria;
+// si algún día se necesita guardar directo a disco, se evalúa aparte.
+async function bajarArchivo({ codigo, id, token, desde = 0, onProgreso }) {
+    const respuesta = await fetch(
+        API_BASE + "/bajar/" + codigo + "/" + encodeURIComponent(id),
+        { headers: { "X-Token": token, "X-Desde": String(desde) } },
+    );
+
+    if (!respuesta.ok) {
+        const error =
+            respuesta.status === 409 ? "sin-pc" :
+            respuesta.status === 404 ? "sin-anuncio" :
+            respuesta.status === 416 ? "rango" :
+            respuesta.status === 429 ? "capacidad" : "otro";
+        return { ok: false, status: respuesta.status, error };
+    }
+
+    const total = Number(respuesta.headers.get("content-length")) || 0;
+    const tipo = respuesta.headers.get("content-type") || "application/octet-stream";
+    const lector = respuesta.body?.getReader();
+    const trozos = [];
+    let recibidos = 0;
+
+    if (lector) {
+        while (true) {
+            const { done, value } = await lector.read();
+            if (done) break;
+            trozos.push(value);
+            recibidos += value.length;
+            onProgreso?.(recibidos, total);
+        }
+    } else {
+        const buffer = new Uint8Array(await respuesta.arrayBuffer());
+        trozos.push(buffer);
+        recibidos = buffer.length;
+    }
+
+    return { ok: true, blob: new Blob(trozos, { type: tipo }), bytes: recibidos };
 }
 
 /* -------------------------------------------- nombres y descargas */
