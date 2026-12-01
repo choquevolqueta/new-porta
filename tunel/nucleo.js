@@ -393,6 +393,11 @@ function subirArchivo({ codigo, token, id, nombre, tipo, bytes, desde = 0, archi
                 terminar({ ok: true, status: xhr.status });
                 return;
             }
+            let desde = null;
+            try {
+                const datos = JSON.parse(xhr.responseText);
+                if (Number.isFinite(datos.desde)) desde = datos.desde;
+            } catch {}
             const error =
                 xhr.status === 409 ? "sin-pc" :
                 xhr.status === 413 ? "grande" :
@@ -400,7 +405,7 @@ function subirArchivo({ codigo, token, id, nombre, tipo, bytes, desde = 0, archi
                 xhr.status === 416 ? "rango" :
                 xhr.status === 429 ? "limite" :
                 xhr.status === 404 ? "sin-sesion" : "otro";
-            terminar({ ok: false, status: xhr.status, error });
+            terminar({ ok: false, status: xhr.status, error, desde });
         };
         xhr.onerror = () => terminar({ ok: false, error: "red" });
         xhr.onabort = () => terminar({ ok: false, error: "red" });

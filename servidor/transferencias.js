@@ -129,11 +129,13 @@ export function crearPuente({
         rechazar(fallo);
         return;
       }
-      if (anuncio.recibidos >= anuncio.bytes) {
-        anuncios.delete(clave);
-      }
-      bajada.resolver({ ok: true, bytes: anuncio.recibidos });
-      resolver({ ok: true, bytes: anuncio.recibidos });
+      const completo = anuncio.recibidos >= anuncio.bytes;
+      if (completo) anuncios.delete(clave);
+      const resultado = completo
+        ? { ok: true, bytes: anuncio.recibidos }
+        : { ok: false, error: "cortado", bytes: anuncio.recibidos };
+      bajada.resolver(resultado);
+      resolver(resultado);
     });
 
     return { ok: true, espera };

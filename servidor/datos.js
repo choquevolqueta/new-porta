@@ -171,7 +171,7 @@ export async function manejarDatos(req, res, { almacen, puente, origin, cors }) 
 
     const resultado = await inicio.espera;
     if (!resultado.ok) {
-      responder(res, 409, { error: "cortado" }, headers);
+      responder(res, 409, { error: resultado.error, desde: resultado.bytes }, headers);
       return;
     }
     responder(res, 200, { ok: true, id }, headers);

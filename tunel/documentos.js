@@ -641,6 +641,12 @@ async function mandarItem(item) {
         },
     });
 
+    if (!resultado.ok && Number.isFinite(resultado.desde) && resultado.desde > item.desde && !item.reintentado) {
+        item.reintentado = true;
+        item.desde = resultado.desde;
+        return mandarItem(item);
+    }
+
     enCurso = null;
     if (resultado.ok) return true;
     avisoCliente(mensajeDeError(resultado, item));
