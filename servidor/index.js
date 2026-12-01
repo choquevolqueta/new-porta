@@ -2,8 +2,10 @@
 // Los datos viajan por HTTP en streaming; acá no se guarda nada.
 
 import http from "node:http";
+import { isIP } from "node:net";
 import { pathToFileURL } from "node:url";
 import { Almacen } from "./sesiones.js";
+import { conectarControl } from "./control.js";
 import { limitesDesdeEntorno } from "./limites.js";
 
 // Los mismos orígenes que el Worker actual. Si el origen no está en la lista,
@@ -31,8 +33,38 @@ const responderJson = (res, cuerpo, status, origin) => {
   res.end(JSON.stringify(cuerpo));
 };
 
-// `almacen` se inyecta desde las pruebas y desde el arranque real. Hasta que
-// exista el Almacén (Task 3), el default mantiene /health en cero.
+const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
+
+// Solo confiamos en CF-Connecting-IP cuando el pedido llegó por loopback
+// (cloudflared). Si no, todos comparten el bucket "local".
+function ipDe(req) {
+  const remoto = req.socket.remoteAddress ?? "";
+  const cf = req.headers["cf-connecting-ip"];
+  if (LOOPBACK.has(remoto) && typeof cf === "string" && isIP(cf)) return cf;
+  return "local";
+}
+
+async function leerJson(req, maximo) {
+  const trozos = [];
+  let total = 0;
+  for await (const trozo of req) {
+    total += trozo.length;
+    if (total > maximo) {
+      req.destroy();
+      return {};
+    }
+    trozos.push(trozo);
+  }
+  if (total === 0) return {};
+  try {
+    return JSON.parse(Buffer.concat(trozos).toString("utf8"));
+  } catch {
+    return {};
+  }
+}
+
+// `almacen` se inyecta desde las pruebas y desde el arranque real. Si no
+// viene, se crea el Almacén con el TTL y los límites activos.
 export function crearServidor({
   ttl = 1_800_000,
   almacen,
@@ -42,13 +74,26 @@ export function crearServidor({
   const limitesFinal = limites ?? limitesDesdeEntorno();
   const almacenFinal = almacen ?? new Almacen({ ttl, limites: limitesFinal });
 
-  const servidor = http.createServer((req, res) => {
+  const servidor = http.createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
     const origin = req.headers.origin ?? "";
 
     if (req.method === "OPTIONS") {
       res.writeHead(204, cors(origin));
       res.end();
+      return;
+    }
+
+    if (url.pathname === "/session" && req.method === "POST") {
+      const cuerpo = await leerJson(req, 1024);
+      const creada = almacenFinal.crear(ipDe(req), cuerpo.modo);
+      if (!creada.ok) {
+        const status =
+          creada.error === "modo" ? 400 : creada.error === "limite" ? 429 : 503;
+        responderJson(res, { error: creada.error }, status, origin);
+        return;
+      }
+      responderJson(res, { codigo: creada.codigo, ttl }, 200, origin);
       return;
     }
 
@@ -73,6 +118,12 @@ export function crearServidor({
   // Un video de 50 MiB subiendo por 4G puede tardar más que el default de Node.
   servidor.requestTimeout = 900_000;
   servidor.headersTimeout = 90_000;
+
+  conectarControl({
+    servidor,
+    almacen: almacenFinal,
+    transferencias,
+  });
 
   // Referencias para las próximas tareas; todavía no se usan acá.
   servidor.almacen = almacenFinal;
