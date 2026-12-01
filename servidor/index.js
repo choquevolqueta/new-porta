@@ -3,6 +3,8 @@
 
 import http from "node:http";
 import { pathToFileURL } from "node:url";
+import { Almacen } from "./sesiones.js";
+import { limitesDesdeEntorno } from "./limites.js";
 
 // Los mismos orígenes que el Worker actual. Si el origen no está en la lista,
 // se responde con el de producción para que el navegador no reciba un CORS
@@ -33,10 +35,13 @@ const responderJson = (res, cuerpo, status, origin) => {
 // exista el Almacén (Task 3), el default mantiene /health en cero.
 export function crearServidor({
   ttl = 1_800_000,
-  almacen = { vivas: () => 0 },
+  almacen,
   transferencias,
   limites,
 } = {}) {
+  const limitesFinal = limites ?? limitesDesdeEntorno();
+  const almacenFinal = almacen ?? new Almacen({ ttl, limites: limitesFinal });
+
   const servidor = http.createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
     const origin = req.headers.origin ?? "";
@@ -53,7 +58,7 @@ export function crearServidor({
         {
           ok: true,
           ttl,
-          sesiones: almacen.vivas(),
+          sesiones: almacenFinal.vivas(),
           uptime: Math.round(process.uptime()),
         },
         200,
@@ -70,9 +75,9 @@ export function crearServidor({
   servidor.headersTimeout = 90_000;
 
   // Referencias para las próximas tareas; todavía no se usan acá.
-  servidor.almacen = almacen;
+  servidor.almacen = almacenFinal;
   servidor.transferencias = transferencias;
-  servidor.limites = limites;
+  servidor.limites = limitesFinal;
 
   return servidor;
 }
