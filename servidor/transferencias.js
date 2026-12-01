@@ -34,7 +34,7 @@ export function crearPuente({
     if (!Number.isInteger(desde) || desde < 0 || desde > anuncio.bytes) {
       return error("rango");
     }
-    if (desde !== anuncio.recibidos) return error("rango");
+    if (desde !== anuncio.recibidos) return { ok: false, error: "rango", recibidos: anuncio.recibidos };
     if (bajadas.size >= maxSimultaneas) return error("capacidad");
 
     let resolver;

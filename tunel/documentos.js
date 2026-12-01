@@ -241,6 +241,11 @@ function bajarItem(mensaje) {
         },
     }).then((resultado) => {
         if (!resultado.ok) {
+            if (resultado.error === "rango" && Number.isFinite(resultado.recibidos) && !fila.reintentado) {
+                fila.reintentado = true;
+                fila.bytesRecibidos = resultado.recibidos;
+                return bajarItem(mensaje);
+            }
             fila.estado = "error";
             avisoMostrador("Se cortó la bajada de «" + fila.nombre + "».");
             pintarLista();

@@ -210,7 +210,10 @@ export async function manejarDatos(req, res, { almacen, puente, origin, cors }) 
         inicio.error === "sin-anuncio" ? 404 :
         inicio.error === "rango" ? 416 :
         inicio.error === "capacidad" ? 429 : 409;
-      responder(res, status, { error: inicio.error }, headers);
+      responder(res, status, {
+        error: inicio.error,
+        ...(Number.isFinite(inicio.recibidos) ? { recibidos: inicio.recibidos } : {}),
+      }, headers);
       return;
     }
 

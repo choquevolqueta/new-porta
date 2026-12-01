@@ -54,7 +54,7 @@ test("una bajada que no empieza en los bytes recibidos devuelve rango", () => {
   const puente = crearPuente();
   puente.anunciar({ codigo: "AAA", id: "a", nombre: "x.pdf", tipo: "application/pdf", bytes: 5 });
   const r = puente.registrarBajada({ codigo: "AAA", id: "a", desde: 1, res: descarga([]), headers: {} });
-  assert.deepEqual(r, { ok: false, error: "rango" });
+  assert.deepEqual(r, { ok: false, error: "rango", recibidos: 0 });
 });
 
 test("corta cuando se llega al máximo de transferencias", () => {

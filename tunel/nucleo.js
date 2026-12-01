@@ -424,12 +424,21 @@ async function bajarArchivo({ codigo, id, token, desde = 0, onProgreso }) {
     );
 
     if (!respuesta.ok) {
+        let datos = {};
+        try {
+            datos = await respuesta.json();
+        } catch {}
         const error =
             respuesta.status === 409 ? "sin-pc" :
             respuesta.status === 404 ? "sin-anuncio" :
             respuesta.status === 416 ? "rango" :
             respuesta.status === 429 ? "capacidad" : "otro";
-        return { ok: false, status: respuesta.status, error };
+        return {
+            ok: false,
+            status: respuesta.status,
+            error,
+            recibidos: Number.isFinite(datos.recibidos) ? datos.recibidos : null,
+        };
     }
 
     const total = Number(respuesta.headers.get("content-length")) || 0;
