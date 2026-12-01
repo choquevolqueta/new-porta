@@ -11,7 +11,7 @@ var borradoMs = 10 * 60 * 1000;
 
 // El mismo tope que aplica el Worker. Está repetido a propósito: son dos
 // despliegues distintos y no hay build que comparta el número.
-var MAX_JPEG_BYTES = 600 * 1024;
+var MAX_JPEG_BYTES = 5 * 1024 * 1024;
 
 var codigoActual = null;
 var socketPc = null;
@@ -22,6 +22,10 @@ var atFoto = null;
 var temporizadorBorrado = null;
 var emisorConectado = false;
 var textoDeEstado = null;
+var tokenPc = null;
+var pararLatido = null;
+var esperandoListo = null;
+var reintentosEmisor = 0;
 
 /* ---------------------------------------------------- la pantalla de la PC */
 
@@ -56,10 +60,15 @@ function conectarComoPc(codigo) {
         socketPc.close();
     }
 
-    const ws = new WebSocket(API_BASE.replace(/^http/, "ws") + "/ws/" + codigo + "?rol=pc");
+    const ws = new WebSocket(urlControl(codigo, "pc", cidDeSesion()));
     socketPc = ws;
     ws.onopen = () => {
         intentosReconexion = 0;
+        pararLatido = conIntervaloDeLatido(() => {
+            if (document.visibilityState === "visible" && ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify({ type: "latido" }));
+            }
+        });
     };
 
     ws.onmessage = (evento) => {
@@ -72,17 +81,56 @@ function conectarComoPc(codigo) {
         } catch {
             return;
         }
-        if (mensaje.type === "estado") pintarEstado(!!mensaje.emisor);
-        else if (mensaje.type === "foto") mostrarFoto(mensaje);
+        if (mensaje.type === "ping") {
+            ws.send(JSON.stringify({ type: "pong" }));
+            return;
+        }
+        if (mensaje.type === "bienvenida") {
+            tokenPc = mensaje.token;
+            return;
+        }
+        if (mensaje.type === "estado") {
+            pintarEstado(!!mensaje.emisor);
+            return;
+        }
+        if (mensaje.type === "item" && mensaje.tipo === "image/jpeg") {
+            recibirFoto(mensaje);
+        }
     };
 
     ws.onclose = (evento) => {
+        if (pararLatido) {
+            pararLatido();
+            pararLatido = null;
+        }
         if (socketPc === ws) reconectar(codigo, evento.code);
     };
 }
 
+function recibirFoto(mensaje) {
+    if (!tokenPc) return;
+    bajarArchivo({ codigo: codigoActual, id: mensaje.id, token: tokenPc })
+        .then((resultado) => {
+            if (!resultado.ok) {
+                textoDeEstado = "No se pudo bajar la foto";
+                pintarEscenario();
+                return;
+            }
+            mostrarFoto(resultado.blob, new Date().toISOString());
+        })
+        .catch(() => {
+            textoDeEstado = "No se pudo bajar la foto";
+            pintarEscenario();
+        });
+}
+
 function reconectar(codigo, codigoCierre) {
     socketPc = null;
+    if (codigoCierre === 4004) {
+        textoDeEstado = "Se abrió en otra pestaña";
+        dormirSesion();
+        return;
+    }
     if (decidirCierre(codigoCierre, intentosReconexion, 3) === "dormir") {
         dormirSesion();
         return;
@@ -97,6 +145,10 @@ function reconectar(codigo, codigoCierre) {
 
 function dormirSesion() {
     intentosReconexion = 0;
+    if (pararLatido) {
+        pararLatido();
+        pararLatido = null;
+    }
     emisorConectado = false;
     textoDeEstado = null;
     if (socketPc) {
@@ -119,13 +171,12 @@ function base64ABytes(base64) {
     return bytes;
 }
 
-function mostrarFoto(mensaje) {
+function mostrarFoto(blob, at) {
     borrarFoto(); // la nueva reemplaza a la vieja
 
-    const blob = new Blob([base64ABytes(mensaje.jpeg)], { type: "image/jpeg" });
     blobFoto = blob;
     urlFoto = URL.createObjectURL(blob);
-    atFoto = mensaje.at ?? null;
+    atFoto = at ?? null;
 
     el("foto").src = urlFoto;
     el("foto-hora").textContent = horaDe(atFoto);
@@ -160,6 +211,7 @@ function borrarFoto() {
 
 async function arrancarComoPc() {
     intentosReconexion = 0;
+    tokenPc = null;
     mostrarQrVivo();
     pintarEstado(false);
 
@@ -190,10 +242,10 @@ async function arrancarComoPc() {
 }
 
 function mostrarCodigoPc() {
-    const urlEmisor = PAGINA + "?s=" + codigoActual;
+    const urlDelEmisor = urlEmisor(codigoActual);
     el("codigo").textContent = codigoActual;
-    el("qr-url").textContent = "¿No lee el código? Escribe esta dirección en el celular: " + urlEmisor;
-    dibujarQr(urlEmisor);
+    el("qr-url").textContent = "¿No lee el código? Escribe esta dirección en el celular: " + urlDelEmisor;
+    dibujarQr(urlDelEmisor);
 }
 
 /* ------------------------------------------------- el celular emisor */
@@ -221,8 +273,17 @@ function avisoCelular(texto) {
 }
 
 function conectarComoEmisor(codigo) {
-    const ws = new WebSocket(API_BASE.replace(/^http/, "ws") + "/ws/" + codigo + "?rol=emisor");
+    if (socketEmisor) {
+        socketEmisor.onclose = null;
+        socketEmisor.close();
+    }
+
+    const ws = new WebSocket(urlControl(codigo, "emisor", cidDeSesion()));
     socketEmisor = ws;
+
+    ws.onopen = () => {
+        reintentosEmisor = 0;
+    };
 
     // El token que la PC espera con cada foto: sin él, cualquiera con el código
     // podría meterle una imagen, y un celular rechazado también.
@@ -233,18 +294,91 @@ function conectarComoEmisor(codigo) {
         } catch {
             return;
         }
-        if (mensaje.type === "bienvenida") tokenEmisor = mensaje.token;
+        if (mensaje.type === "ping") {
+            ws.send(JSON.stringify({ type: "pong" }));
+            return;
+        }
+        if (mensaje.type === "bienvenida") {
+            tokenEmisor = mensaje.token;
+            reintentosEmisor = 0;
+            el("btn-disparar").disabled = false;
+            return;
+        }
+        if (mensaje.type === "listo" && esperandoListo && mensaje.id === esperandoListo.id) {
+            esperandoListo.resolver();
+            esperandoListo = null;
+        }
     };
 
     ws.onclose = (evento) => {
+        if (socketEmisor !== ws) return;
+        socketEmisor = null;
         el("btn-disparar").disabled = true;
-        if (evento.code === 4001) {
+
+        if (esperandoListo) {
+            clearTimeout(esperandoListo.reloj);
+            esperandoListo.rechazar(new Error("sin-pc"));
+            esperandoListo = null;
+        }
+
+        const decision = decidirCierreEmisor(evento.code);
+        if (decision === "ocupado") {
             avisoCelular("Esta sesión ya tiene un celular conectado. Pedile a la PC un código nuevo.");
             return;
         }
-        // Cualquier otro cierre significa que la PC no está del otro lado.
-        avisoCelular("La PC se desconectó. Volvé a escanear el código.");
+        if (decision === "terminada") {
+            avisoCelular("La sesión terminó. Pedile a la PC un código nuevo.");
+            return;
+        }
+        if (decision === "reemplazado") {
+            avisoCelular("Se abrió en otra pestaña.");
+            return;
+        }
+        if (reintentosEmisor >= 5) {
+            avisoCelular("La PC se desconectó. Volvé a escanear el código.");
+            return;
+        }
+
+        reintentosEmisor++;
+        avisoCelular("Se cortó la conexión. Reintentando…");
+        setTimeout(() => {
+            if (!socketEmisor) conectarComoEmisor(codigo);
+        }, 1000 * Math.pow(2, reintentosEmisor - 1));
     };
+}
+
+function nuevoId() {
+    return (crypto.randomUUID
+        ? crypto.randomUUID()
+        : String(Date.now()) + Math.random().toString(16).slice(2)
+    ).slice(0, 16);
+}
+
+// La PC abre la bajada y el servidor manda "listo". Si no llega, no se sube
+// nada: evita el 409 de "sin-pc" y deja el error en la pantalla.
+function esperarListo(id) {
+    return new Promise((resolver, rechazar) => {
+        if (esperandoListo) {
+            clearTimeout(esperandoListo.reloj);
+            esperandoListo.rechazar(new Error("sin-pc"));
+        }
+        const reloj = setTimeout(() => {
+            if (esperandoListo && esperandoListo.id === id) esperandoListo = null;
+            rechazar(new Error("sin-pc"));
+        }, 10000);
+        esperandoListo = {
+            id,
+            reloj,
+            resolver: () => {
+                clearTimeout(reloj);
+                resolver();
+            },
+            rechazar: (error) => {
+                clearTimeout(reloj);
+                rechazar(error);
+            },
+        };
+    });
 }
 
 function mensajeDeCamara(error) {
@@ -413,7 +547,7 @@ async function disparar() {
     avisoCelular("Subiendo la foto…");
 
     try {
-        if (!tokenEmisor) {
+        if (!tokenEmisor || !socketEmisor || socketEmisor.readyState !== WebSocket.OPEN) {
             avisoCelular("Todavía se está emparejando con la PC. Esperá un segundo e intentá otra vez.");
             return;
         }
@@ -433,26 +567,44 @@ async function disparar() {
             return;
         }
 
-        const respuesta = await fetch(
-            API_BASE + "/upload/" + codigoActual + "?at=" + new Date().toISOString(),
-            {
-                method: "POST",
-                headers: { "Content-Type": "image/jpeg", "X-Token": tokenEmisor },
-                body: foto,
-            }
-        );
+        const id = nuevoId();
+        const nombre = nombreArchivo(new Date().toISOString());
+        const listo = esperarListo(id);
 
-        if (respuesta.ok) {
+        socketEmisor.send(JSON.stringify({
+            type: "item",
+            id,
+            nombre,
+            tipo: "image/jpeg",
+            bytes: foto.size,
+        }));
+
+        await listo;
+
+        const resultado = await subirArchivo({
+            codigo: codigoActual,
+            token: tokenEmisor,
+            id,
+            nombre,
+            tipo: "image/jpeg",
+            bytes: foto.size,
+            desde: 0,
+            archivo: foto,
+        });
+
+        if (resultado.ok) {
             avisoCelular("Listo, la foto ya está en la PC. Podés tomar otra.");
-        } else if (respuesta.status === 413) {
+        } else if (resultado.error === "grande") {
             avisoCelular("La foto pesa más de lo que el túnel acepta. Probá otra vez.");
-        } else if (respuesta.status === 409 || respuesta.status === 404) {
+        } else if (resultado.error === "limite") {
+            avisoCelular("La sesión alcanzó el límite de archivos. Pedile a la PC un código nuevo.");
+        } else if (resultado.error === "sin-pc" || resultado.error === "sin-sesion") {
             avisoCelular("La sesión ya no está disponible. Volvé a escanear el código de la PC.");
         } else {
             avisoCelular("No se pudo subir la foto. Intentá otra vez.");
         }
     } catch {
-        avisoCelular("No se pudo subir la foto. Intentá otra vez.");
+        avisoCelular("La PC no abrió la foto. Probá otra vez.");
     } finally {
         boton.disabled = false;
     }
@@ -460,6 +612,8 @@ async function disparar() {
 
 function arrancarComoEmisor(codigo) {
     codigoActual = codigo;
+    tokenEmisor = null;
+    reintentosEmisor = 0;
     el("pantalla-pc").hidden = true;
     el("pantalla-celular").hidden = false;
     avisoCelular("Activá la cámara y tomá la foto: aparece en la pantalla de la PC.");

@@ -352,6 +352,7 @@ function urlControl(codigo, rol, cid) {
 }
 
 function conIntervaloDeLatido(cb, ms = 60000) {
+    if (typeof setInterval !== "function") return () => {};
     const reloj = setInterval(cb, ms);
     return () => clearInterval(reloj);
 }
