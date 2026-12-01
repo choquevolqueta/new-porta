@@ -5,7 +5,7 @@
   "engines": { "node": ">=20" },
   "scripts": {
     "start": "node index.js",
-    "test": "node --test \"test/*.test.js\"",
+    "test": "node --test --test-force-exit \"test/*.test.js\" \"test/integracion/*.test.js\"",
     "carga": "node test/carga.mjs"
   },
   "dependencies": { "ws": "^8.18.0" }

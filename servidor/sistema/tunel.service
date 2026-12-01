@@ -1,0 +1,58 @@
+[Unit]
+Description=Túnel relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=tunel
+Group=tunel
+WorkingDirectory=/opt/tunel/servidor
+ExecStart=/usr/bin/node index.js
+Environment=HOST=127.0.0.1
+Environment=PORT=8788
+Environment=TTL_SESION_MS=1800000
+Environment=LIMITE_HORA_IP=300
+Environment=LIMITE_VIVAS_IP=150
+Environment=LIMITE_VIVAS_TOTAL=400
+Environment=LIMITE_TRANSFERENCIAS=20
+Restart=always
+RestartSec=2
+
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RemoveIPC=true
+RestrictAddressFamilies=AF_INET AF_INET6
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077
+ReadOnlyPaths=/opt/tunel
+
+MemoryMax=1G
+MemorySwapMax=0
+LimitCORE=0
+TasksMax=256
+LimitNOFILE=65535
+CPUQuota=150%
+
+# Opcional: si Node no necesita salida, descomentar para bloquear egress.
+# IPAddressDeny=any
+# IPAddressAllow=localhost
+
+[Install]
+WantedBy=multi-user.target
