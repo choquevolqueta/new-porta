@@ -169,7 +169,13 @@ export async function manejarDatos(req, res, { almacen, puente, origin, cors }) 
       return;
     }
 
-    const resultado = await inicio.espera;
+    let resultado;
+    try {
+      resultado = await inicio.espera;
+    } catch {
+      responder(res, 409, { error: "cortado" }, headers);
+      return;
+    }
     if (!resultado.ok) {
       responder(res, 409, { error: resultado.error, desde: resultado.bytes }, headers);
       return;
@@ -209,7 +215,11 @@ export async function manejarDatos(req, res, { almacen, puente, origin, cors }) 
     }
 
     enviar(sesion.emisor, { type: "listo", id });
-    await inicio.espera;
+    try {
+      await inicio.espera;
+    } catch {
+      // La respuesta ya la cerró el pipeline o el navegador.
+    }
     return;
   }
 

@@ -67,6 +67,15 @@ export function crearPuente({
     }, esperaBajadaMs);
     bajada.reloj.unref?.();
 
+    // Si el navegador corta la bajada, el ServerResponse puede emitir un
+    // "error" sin listener. Se captura para que no tumbe el proceso.
+    bajada.res.on?.("error", (fallo) => {
+      bajada.rechazar(fallo);
+      try {
+        bajada.res.destroy();
+      } catch {}
+    });
+
     bajadas.set(clave, bajada);
     return { ok: true, espera };
   }

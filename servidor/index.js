@@ -79,6 +79,11 @@ export function crearServidor({
     transferencias ?? crearPuente({ maxSimultaneas: limitesFinal.transferencias });
 
   const servidor = http.createServer(async (req, res) => {
+    // Un cliente que corta a mitad no puede tumbar el proceso por un error
+    // de stream sin listener; el pipeline y los handlers ya reportan el corte.
+    res.on("error", () => {});
+    req.on("error", () => {});
+
     const url = new URL(req.url ?? "/", "http://localhost");
     const origin = req.headers.origin ?? "";
 
@@ -102,12 +107,17 @@ export function crearServidor({
     }
 
     if (url.pathname.startsWith("/subir/") || url.pathname.startsWith("/bajar/")) {
-      await manejarDatos(req, res, {
-        almacen: almacenFinal,
-        puente: puenteFinal,
-        origin,
-        cors,
-      });
+      try {
+        await manejarDatos(req, res, {
+          almacen: almacenFinal,
+          puente: puenteFinal,
+          origin,
+          cors,
+        });
+      } catch {
+        if (!res.headersSent) responderJson(res, { error: "cortado" }, 409, origin);
+        else res.destroy();
+      }
       return;
     }
 
