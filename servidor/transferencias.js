@@ -88,8 +88,12 @@ export function crearPuente({
     const bajada = bajadas.get(clave);
     if (!bajada) return error("sin-pc");
     if (bajada.activa) return error("ocupada");
-    if (!Number.isInteger(desde) || desde !== anuncio.recibidos) return error("rango");
-    if (!Number.isInteger(total) || total !== anuncio.bytes) return error("rango");
+    if (!Number.isInteger(desde) || desde !== anuncio.recibidos) {
+      return { ok: false, error: "rango", recibidos: anuncio.recibidos };
+    }
+    if (!Number.isInteger(total) || total !== anuncio.bytes) {
+      return { ok: false, error: "rango", recibidos: anuncio.recibidos };
+    }
 
     bajada.activa = true;
     clearTimeout(bajada.reloj);

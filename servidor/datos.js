@@ -136,12 +136,6 @@ export async function manejarDatos(req, res, { almacen, puente, origin, cors }) 
       return;
     }
 
-    const cuenta = almacen.contarArchivo(sesion, id);
-    if (!cuenta.ok) {
-      responder(res, 429, { error: cuenta.error }, headers);
-      return;
-    }
-
     let primeros;
     try {
       primeros = await leerPrimeros(req, BYTES_DE_FIRMA);
@@ -157,6 +151,12 @@ export async function manejarDatos(req, res, { almacen, puente, origin, cors }) 
       return;
     }
 
+    const cuenta = almacen.contarArchivo(sesion, id);
+    if (!cuenta.ok) {
+      responder(res, 429, { error: cuenta.error }, headers);
+      return;
+    }
+
     const cuerpo = cuerpoConPrimeros(primeros, req);
     const inicio = puente.registrarSubida({ codigo, id, desde, total, req: cuerpo });
     if (!inicio.ok) {
@@ -164,7 +164,10 @@ export async function manejarDatos(req, res, { almacen, puente, origin, cors }) 
         inicio.error === "sin-anuncio" ? 404 :
         inicio.error === "sin-pc" ? 409 :
         inicio.error === "rango" ? 416 : 409;
-      responder(res, status, { error: inicio.error }, headers);
+      responder(res, status, {
+        error: inicio.error,
+        ...(Number.isFinite(inicio.recibidos) ? { desde: inicio.recibidos } : {}),
+      }, headers);
       cuerpo.destroy();
       return;
     }

@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import http from "node:http";
 import { crearServidor } from "../index.js";
 
 test("/health responde TTL, sesiones y uptime", async () => {
@@ -16,6 +17,49 @@ test("/health responde TTL, sesiones y uptime", async () => {
   assert.equal(cuerpo.sesiones, 0);
   assert.equal(typeof cuerpo.uptime, "number");
 
+  servidor.close();
+});
+
+test("un request-target inválido responde 400 y no tumba el proceso", async () => {
+  const servidor = crearServidor({ ttl: 1_800_000 });
+  await new Promise((r) => servidor.listen(0, "127.0.0.1", r));
+  const { port } = servidor.address();
+
+  const status = await new Promise((resolver, rechazar) => {
+    const pedido = http.request(
+      { host: "127.0.0.1", port, path: "//", method: "GET" },
+      (respuesta) => {
+        respuesta.resume();
+        resolver(respuesta.statusCode);
+      },
+    );
+    pedido.on("error", rechazar);
+    pedido.end();
+  });
+
+  assert.equal(status, 400);
+  servidor.close();
+});
+
+test("el preflight permite X-Tipo", async () => {
+  const servidor = crearServidor({ ttl: 1_800_000 });
+  await new Promise((r) => servidor.listen(0, "127.0.0.1", r));
+  const { port } = servidor.address();
+
+  const respuesta = await fetch(`http://127.0.0.1:${port}/subir/ABCDEFGH`, {
+    method: "OPTIONS",
+    headers: {
+      Origin: "https://choquevolqueta.com",
+      "Access-Control-Request-Method": "POST",
+      "Access-Control-Request-Headers": "x-tipo,x-token",
+    },
+  });
+
+  assert.equal(respuesta.status, 204);
+  assert.match(
+    (respuesta.headers.get("access-control-allow-headers") ?? "").toLowerCase(),
+    /x-tipo/,
+  );
   servidor.close();
 });
 

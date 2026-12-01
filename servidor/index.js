@@ -24,7 +24,7 @@ export function cors(origin) {
   return {
     "Access-Control-Allow-Origin": ORIGENES.includes(origin) ? origin : ORIGENES[0],
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, X-Token, X-Nombre, X-Id, X-Bytes, X-Desde",
+    "Access-Control-Allow-Headers": "Content-Type, X-Token, X-Nombre, X-Tipo, X-Id, X-Bytes, X-Desde",
     "Access-Control-Max-Age": "600",
     Vary: "Origin",
   };
@@ -44,6 +44,14 @@ function ipDe(req) {
   const cf = req.headers["cf-connecting-ip"];
   if (LOOPBACK.has(remoto) && typeof cf === "string" && isIP(cf)) return cf;
   return "local";
+}
+
+function urlDe(req) {
+  try {
+    return new URL(req.url ?? "/", "http://localhost");
+  } catch {
+    return null;
+  }
 }
 
 async function leerJson(req, maximo) {
@@ -84,8 +92,12 @@ export function crearServidor({
     res.on("error", () => {});
     req.on("error", () => {});
 
-    const url = new URL(req.url ?? "/", "http://localhost");
+    const url = urlDe(req);
     const origin = req.headers.origin ?? "";
+    if (!url) {
+      responderJson(res, { error: "no-existe" }, 400, origin);
+      return;
+    }
 
     if (req.method === "OPTIONS") {
       res.writeHead(204, cors(origin));
@@ -143,10 +155,15 @@ export function crearServidor({
   servidor.requestTimeout = 900_000;
   servidor.headersTimeout = 90_000;
 
-  conectarControl({
+  const wss = conectarControl({
     servidor,
     almacen: almacenFinal,
     transferencias: puenteFinal,
+  });
+  servidor.on("close", () => {
+    try {
+      wss.close();
+    } catch {}
   });
 
   const barrido = setInterval(() => {

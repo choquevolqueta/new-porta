@@ -29,6 +29,7 @@ var elegidos = [];
 var seleccionado = null;
 var intentosDoc = 0;
 var limpiezaMs = 10 * 60 * 1000;
+var pararLatidoDocs = null;
 
 // Si el teléfono no puede mantener la pantalla despierta, se avisa: con la
 // pantalla bloqueada, una transferencia directa se corta a la mitad.
@@ -149,8 +150,17 @@ function conectarMostrador() {
     });
     socketDoc.onopen = () => {
         intentosDoc = 0;
+        pararLatidoDocs = conIntervaloDeLatido(() => {
+            if (document.visibilityState === "visible" && socketDoc && socketDoc.readyState === WebSocket.OPEN) {
+                socketDoc.send(JSON.stringify({ type: "latido" }));
+            }
+        });
     };
     socketDoc.onclose = (evento) => {
+        if (pararLatidoDocs) {
+            pararLatidoDocs();
+            pararLatidoDocs = null;
+        }
         // Lo que quedó a medias no se deja como fantasma: si el que mandaba se
         // fue, esas filas no van a terminar nunca.
         for (const fila of recibidos.values()) {
@@ -173,6 +183,10 @@ function conectarMostrador() {
 
 function dormirSesionDocs() {
     intentosDoc = 0;
+    if (pararLatidoDocs) {
+        pararLatidoDocs();
+        pararLatidoDocs = null;
+    }
     clienteConectado = false;
     if (socketDoc) {
         socketDoc.onclose = null;
@@ -211,6 +225,7 @@ function agregarItem(mensaje) {
         url: null,
         estado: "bajando",
         progreso: 0,
+        bajando: false,
         creadoEn: Date.now(),
         ultimoMovimiento: Date.now(),
         reloj: null,
@@ -226,7 +241,8 @@ function agregarItem(mensaje) {
 // error y el celular recibe el último byte recibido para reanudar.
 function bajarItem(mensaje) {
     const fila = recibidos.get(mensaje.id);
-    if (!fila || !tokenDoc) return;
+    if (!fila || !tokenDoc || fila.bajando) return;
+    fila.bajando = true;
 
     bajarArchivo({
         codigo: codigoActual,
@@ -244,8 +260,10 @@ function bajarItem(mensaje) {
             if (resultado.error === "rango" && Number.isFinite(resultado.recibidos) && !fila.reintentado) {
                 fila.reintentado = true;
                 fila.bytesRecibidos = resultado.recibidos;
+                fila.bajando = false;
                 return bajarItem(mensaje);
             }
+            fila.bajando = false;
             fila.estado = "error";
             avisoMostrador("Se cortó la bajada de «" + fila.nombre + "».");
             pintarLista();
@@ -258,6 +276,7 @@ function bajarItem(mensaje) {
             return;
         }
 
+        fila.bajando = false;
         fila.blob = resultado.blob;
         fila.url = URL.createObjectURL(resultado.blob);
         fila.estado = "listo";
@@ -270,6 +289,7 @@ function bajarItem(mensaje) {
         pintarEscenarioDocs();
         mandarSenal({ type: "item-ok", id: mensaje.id });
     }).catch(() => {
+        fila.bajando = false;
         fila.estado = "error";
         pintarLista();
         mandarSenal({
@@ -463,6 +483,33 @@ function avisoCliente(texto) {
     el("aviso-cliente").textContent = texto ?? "";
 }
 
+// El control y la pantalla comparten estas señales. La vigilia evita que el
+// teléfono se duerma a mitad de una transferencia.
+var relojVigilia = null;
+
+function mandarSenal(mensaje) {
+    if (socketDoc && socketDoc.readyState === WebSocket.OPEN) {
+        socketDoc.send(JSON.stringify(mensaje));
+    }
+}
+
+async function mantenerDespierta() {
+    try {
+        if (typeof navigator !== "undefined" && navigator.wakeLock) {
+            relojVigilia = await navigator.wakeLock.request("screen");
+        }
+    } catch {
+        // En iPhone no existe: se avisa abajo.
+    }
+}
+
+function soltarVigilia() {
+    try {
+        relojVigilia?.release();
+    } catch {}
+    relojVigilia = null;
+}
+
 // El navegador no siempre sabe el tipo de un archivo: si no lo dice, se deduce
 // por la extensión, que es lo único que queda.
 function tipoDeArchivo(archivo) {
@@ -625,9 +672,13 @@ async function mandarItem(item) {
 
     try {
         await esperarListoDoc(item.id);
-    } catch {
+    } catch (error) {
         enCurso = null;
-        avisoCliente("La PC no abrió «" + item.nombre + "». Probá otra vez.");
+        if (error && error.motivo === "limite") {
+            avisoCliente("La sesión alcanzó el límite de archivos.");
+        } else {
+            avisoCliente("La PC no abrió «" + item.nombre + "». Probá otra vez.");
+        }
         return false;
     }
 
@@ -708,6 +759,13 @@ function conectarCliente(codigo) {
         }
         if (mensaje.type === "listo" && esperandoListoDoc && mensaje.id === esperandoListoDoc.id) {
             esperandoListoDoc.resolver();
+            esperandoListoDoc = null;
+            return;
+        }
+        if (mensaje.type === "item-error" && esperandoListoDoc && mensaje.id === esperandoListoDoc.id) {
+            const fallo = new Error("item-error");
+            fallo.motivo = mensaje.motivo;
+            esperandoListoDoc.rechazar(fallo);
             esperandoListoDoc = null;
             return;
         }

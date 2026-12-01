@@ -25,20 +25,36 @@ export function conectarControl({ servidor, almacen, transferencias }) {
   const wss = new WebSocketServer({ noServer: true });
 
   servidor.on("upgrade", (req, socket, head) => {
-    const url = new URL(req.url ?? "/", "http://localhost");
-    const ruta = url.pathname.match(/^\/ws\/([^/]+)$/);
+    let url;
+    let ruta;
+    try {
+      url = new URL(req.url ?? "/", "http://localhost");
+      ruta = url.pathname.match(/^\/ws\/([^/]+)$/);
+    } catch {
+      socket.destroy();
+      return;
+    }
     if (!ruta) {
       socket.destroy();
       return;
     }
 
-    const codigo = normalizarCodigo(decodeURIComponent(ruta[1]));
+    let codigo;
+    try {
+      codigo = normalizarCodigo(decodeURIComponent(ruta[1]));
+    } catch {
+      socket.destroy();
+      return;
+    }
+
     const rol = url.searchParams.get("rol") === "emisor" ? "emisor" : "pc";
     const cid = url.searchParams.get("cid") ?? "";
     const sesion = codigo.length === 8 ? almacen.obtener(codigo) : null;
 
     if (!sesion || !cid) {
-      socket.destroy();
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        ws.close(sesion ? 4001 : 4002, sesion ? "sin-cid" : "expirada");
+      });
       return;
     }
 

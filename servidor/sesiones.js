@@ -85,6 +85,12 @@ export class Almacen {
       this.sesiones.delete(codigo);
       cerrados.push(codigo);
     }
+
+    // El mapa de creación por IP también envejece; si no, crece para siempre.
+    for (const [ip, entrada] of this.creaciones) {
+      if (ahora - entrada.ventana >= this.limites.ventanaMs) this.creaciones.delete(ip);
+    }
+
     return cerrados;
   }
 

@@ -307,6 +307,13 @@ function conectarComoEmisor(codigo) {
         if (mensaje.type === "listo" && esperandoListo && mensaje.id === esperandoListo.id) {
             esperandoListo.resolver();
             esperandoListo = null;
+            return;
+        }
+        if (mensaje.type === "item-error" && esperandoListo && mensaje.id === esperandoListo.id) {
+            const fallo = new Error("item-error");
+            fallo.motivo = mensaje.motivo;
+            esperandoListo.rechazar(fallo);
+            esperandoListo = null;
         }
     };
 
@@ -603,8 +610,12 @@ async function disparar() {
         } else {
             avisoCelular("No se pudo subir la foto. Intentá otra vez.");
         }
-    } catch {
-        avisoCelular("La PC no abrió la foto. Probá otra vez.");
+    } catch (error) {
+        if (error && error.motivo === "limite") {
+            avisoCelular("La sesión alcanzó el límite de archivos. Pedile a la PC un código nuevo.");
+        } else {
+            avisoCelular("La PC no abrió la foto. Probá otra vez.");
+        }
     } finally {
         boton.disabled = false;
     }

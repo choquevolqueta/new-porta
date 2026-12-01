@@ -117,12 +117,12 @@ async function crearSesion(modo) {
 
 /* -------------------------------------------------- sesión recordada */
 
-// La sesión vive 7 minutos en el servidor (TTL deslizante). Un F5 no tiene por
-// qué pedir un código nuevo: cada sesión cuesta duración de Durable Object
-// aunque no mueva un byte. Se guarda el código por pestaña y se reusa mientras
-// siga fresco; el guardado envejece con cada mensaje, igual que el servidor.
+// La sesión vive 30 minutos en el servidor (TTL deslizante). Un F5 no tiene
+// por qué pedir un código nuevo: se guarda el código por pestaña y se reusa
+// mientras siga fresco; el guardado envejece con cada mensaje, igual que el
+// servidor.
 var CLAVE_SESION_GUARDADA = "tunel.sesion";
-var VIDA_SESION_MS = 5 * 60 * 1000;
+var VIDA_SESION_MS = 30 * 60 * 1000;
 
 // sessionStorage puede no existir o tirar (modo privado, file://). Si falla, el
 // túnel sigue funcionando: solo pierde el reuso.
@@ -368,9 +368,18 @@ function subirArchivo({ codigo, token, id, nombre, tipo, bytes, desde = 0, archi
     return new Promise((resolver) => {
         const xhr = new XMLHttpRequest();
         let terminado = false;
+        let ultimoProgreso = Date.now();
+        const vigilante = setInterval(() => {
+            if (Date.now() - ultimoProgreso > 25000) {
+                try {
+                    xhr.abort();
+                } catch {}
+            }
+        }, 5000);
         const terminar = (resultado) => {
             if (terminado) return;
             terminado = true;
+            clearInterval(vigilante);
             resolver(resultado);
         };
 
@@ -384,7 +393,12 @@ function subirArchivo({ codigo, token, id, nombre, tipo, bytes, desde = 0, archi
 
         if (xhr.upload && onProgreso) {
             xhr.upload.onprogress = (evento) => {
+                ultimoProgreso = Date.now();
                 if (evento.lengthComputable) onProgreso(desde + evento.loaded, bytes);
+            };
+        } else if (xhr.upload) {
+            xhr.upload.onprogress = () => {
+                ultimoProgreso = Date.now();
             };
         }
 
