@@ -6,6 +6,8 @@ import { isIP } from "node:net";
 import { pathToFileURL } from "node:url";
 import { Almacen } from "./sesiones.js";
 import { conectarControl } from "./control.js";
+import { crearPuente } from "./transferencias.js";
+import { manejarDatos } from "./datos.js";
 import { limitesDesdeEntorno } from "./limites.js";
 
 // Los mismos orígenes que el Worker actual. Si el origen no está en la lista,
@@ -73,6 +75,8 @@ export function crearServidor({
 } = {}) {
   const limitesFinal = limites ?? limitesDesdeEntorno();
   const almacenFinal = almacen ?? new Almacen({ ttl, limites: limitesFinal });
+  const puenteFinal =
+    transferencias ?? crearPuente({ maxSimultaneas: limitesFinal.transferencias });
 
   const servidor = http.createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -94,6 +98,16 @@ export function crearServidor({
         return;
       }
       responderJson(res, { codigo: creada.codigo, ttl }, 200, origin);
+      return;
+    }
+
+    if (url.pathname.startsWith("/subir/") || url.pathname.startsWith("/bajar/")) {
+      await manejarDatos(req, res, {
+        almacen: almacenFinal,
+        puente: puenteFinal,
+        origin,
+        cors,
+      });
       return;
     }
 
@@ -122,12 +136,18 @@ export function crearServidor({
   conectarControl({
     servidor,
     almacen: almacenFinal,
-    transferencias,
+    transferencias: puenteFinal,
   });
 
-  // Referencias para las próximas tareas; todavía no se usan acá.
+  const barrido = setInterval(() => {
+    const cerrados = almacenFinal.barrer();
+    for (const codigo of cerrados) puenteFinal.limpiar?.(codigo);
+  }, 5000);
+  barrido.unref?.();
+  servidor.on("close", () => clearInterval(barrido));
+
   servidor.almacen = almacenFinal;
-  servidor.transferencias = transferencias;
+  servidor.transferencias = puenteFinal;
   servidor.limites = limitesFinal;
 
   return servidor;
