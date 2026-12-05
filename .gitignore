@@ -48,3 +48,9 @@ credentials.json
 playwright-mcp/
 playwright-report/
 test-results/
+playwright/.auth/
+*.har
+
+# Transcripciones de sesiones locales: pueden traer datos del proyecto
+sesion-*.json
+*storage-state*.json
