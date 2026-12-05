@@ -36,3 +36,15 @@ AGENTS.md
 
 # Diseño y planes del proceso: quedan solo en local
 docs/superpowers/
+
+# Credenciales del túnel y claves: nunca al repo
+cloudflared.env
+.cloudflared/
+*.pem
+*.key
+credentials.json
+
+# Artefactos de Playwright (MCP incluido)
+playwright-mcp/
+playwright-report/
+test-results/
