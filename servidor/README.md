@@ -67,6 +67,29 @@ curl -s http://127.0.0.1:8788/health
 
 En el panel del túnel, el `Public Hostname` apunta a `http://127.0.0.1:8788`.
 
+## Staging (solo aceptación)
+
+Antes de mover el dominio, el cliente nuevo se prueba en un subdominio temporal.
+El relay sigue en `tunel-prueba.choquevolqueta.com` y el cliente se sirve desde
+el mismo repo en `127.0.0.1:8081`:
+
+```bash
+sudo install -m 644 /opt/tunel/servidor/sistema/tunel-web.service /etc/systemd/system/tunel-web.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now tunel-web
+```
+
+En la PC se abre:
+
+```
+https://tunel-web-prueba.choquevolqueta.com/tunel/?api=https://tunel-prueba.choquevolqueta.com
+```
+
+El `?api=` solo se acepta para orígenes de la lista de `tunel/nucleo.js`. El
+origen `https://tunel-web-prueba.choquevolqueta.com` está en `ORIGENES` de
+`index.js` solo para esta etapa. `tunel-web.service` y ese origen se retiran
+cuando `tunel.choquevolqueta.com` ya sirva el cliente nuevo.
+
 ## Seguridad
 
 - Usuarios separados: `tunel` para Node, `cloudflared` para el conector. El

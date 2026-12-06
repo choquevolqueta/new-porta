@@ -15,6 +15,9 @@ import { limitesDesdeEntorno } from "./limites.js";
 // abierto por accidente.
 const ORIGENES = [
   "https://choquevolqueta.com",
+  // Temporal: cliente nuevo en staging para la aceptación desde el local.
+  // Se puede quitar cuando el dominio real ya sirva el cliente nuevo.
+  "https://tunel-web-prueba.choquevolqueta.com",
   "http://localhost:8080",
   "http://127.0.0.1:8080",
   "null", // file:// mientras se desarrolla

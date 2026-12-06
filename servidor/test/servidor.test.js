@@ -63,6 +63,22 @@ test("el preflight permite X-Tipo", async () => {
   servidor.close();
 });
 
+test("el origen de staging está permitido para la aceptación", async () => {
+  const servidor = crearServidor({ ttl: 1_800_000 });
+  await new Promise((r) => servidor.listen(0, "127.0.0.1", r));
+  const { port } = servidor.address();
+
+  const respuesta = await fetch(`http://127.0.0.1:${port}/health`, {
+    headers: { Origin: "https://tunel-web-prueba.choquevolqueta.com" },
+  });
+
+  assert.equal(
+    respuesta.headers.get("access-control-allow-origin"),
+    "https://tunel-web-prueba.choquevolqueta.com",
+  );
+  servidor.close();
+});
+
 test("/health permite el origen del sitio y rechaza otro", async () => {
   const servidor = crearServidor({ ttl: 1800000 });
   await new Promise((r) => servidor.listen(0, "127.0.0.1", r));
