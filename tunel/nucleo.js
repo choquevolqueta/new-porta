@@ -609,7 +609,7 @@ function guardarBlob(blob, nombre) {
 // paga su peso ni su riesgo.
 if (MODO === "documentos") {
     const script = document.createElement("script");
-    script.src = "documentos.js";
+    script.src = "documentos.js?v=20261206";
     document.head.appendChild(script);
 }
 
