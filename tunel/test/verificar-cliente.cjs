@@ -181,7 +181,7 @@ const almacen = () => {
   };
 };
 
-assert.equal(contexto.VIDA_SESION_MS, 5 * 60 * 1000, "el cliente espera lo mismo que el servidor");
+assert.equal(contexto.VIDA_SESION_MS, 30 * 60 * 1000, "el cliente espera lo mismo que el servidor");
 
 const guardado = almacen();
 assert.equal(contexto.leerSesionGuardada(guardado, 1000, 5000, "fotos"), null, "sin nada guardado no hay sesión");
@@ -208,6 +208,22 @@ assert.equal(contexto.decidirCierre(1006, 0, 3), "reintentar", "un corte de red 
 assert.equal(contexto.decidirCierre(1006, 2, 3), "reintentar", "todavía quedan intentos");
 assert.equal(contexto.decidirCierre(1006, 3, 3), "dormir", "sin intentos, duerme");
 assert.equal(contexto.decidirCierre(4001, 1, 1), "dormir", "documentos duerme tras su reintento");
+
+// El cierre del emisor de fotos: no todo cierre es "la PC se desconectó".
+assert.equal(contexto.decidirCierreEmisor(4001), "ocupado");
+assert.equal(contexto.decidirCierreEmisor(4002), "terminada");
+assert.equal(contexto.decidirCierreEmisor(4004), "reemplazado");
+assert.equal(contexto.decidirCierreEmisor(1006), "reintentar");
+assert.equal(contexto.decidirCierreEmisor(1001), "reintentar");
+assert.equal(contexto.decidirCierreEmisor(1011), "reintentar");
+
+// La base de la API para la aceptación, limitada a orígenes conocidos.
+assert.equal(contexto.apiPermitida("https://tunel.choquevolqueta.com"), true);
+assert.equal(contexto.apiPermitida("https://tunel-prueba.choquevolqueta.com"), true);
+assert.equal(contexto.apiPermitida("http://127.0.0.1:8788"), true);
+assert.equal(contexto.apiPermitida("http://localhost:8788"), true);
+assert.equal(contexto.apiPermitida("https://evil.example"), false);
+assert.equal(contexto.urlEmisor("9XK2M7QP"), "http://localhost:8080/tunel/?s=9XK2M7QP");
 
 // Una conexión exitosa reinicia el presupuesto de reintentos.
 contexto.intentosReconexion = 2;

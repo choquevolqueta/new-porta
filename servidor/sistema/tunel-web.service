@@ -1,0 +1,46 @@
+[Unit]
+Description=Túnel - cliente nuevo en staging (solo aceptación)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=tunel
+Group=tunel
+WorkingDirectory=/opt/tunel
+ExecStart=/usr/bin/python3 -m http.server 8081 --bind 127.0.0.1 --directory /opt/tunel
+Restart=always
+RestartSec=3
+
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RemoveIPC=true
+RestrictAddressFamilies=AF_INET AF_INET6
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077
+ReadOnlyPaths=/opt/tunel
+
+MemoryMax=128M
+MemorySwapMax=0
+LimitCORE=0
+TasksMax=32
+LimitNOFILE=1024
+
+[Install]
+WantedBy=multi-user.target
